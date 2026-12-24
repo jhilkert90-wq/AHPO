@@ -1,15 +1,25 @@
 """Observe-only estimator for the heating-circuit flow and the target primary flow.
 
-Heat balance of the hydraulic separator / buffer between the four sensors (all flows in
+Two balances of the hydraulic separator / buffer between the four sensors (all flows in
 l/min, temperatures in K, the heat capacity of water cancels out):
 
-    Vp * dTp = Vs * dTs + M * dTm/dt
+    Heat:    Vp * (dTp - b) = Vs * dTs + M * dTm/dt
+    Return:  Vp * (dTs - dTr) = Vs * dTs        only while Vp > Vs
 
-Vp and the temperatures are measured. The heating-circuit flow Vs and the storage volume
-M (the water that has to be warmed before a change shows up on the other side) are learned
-with a two-state Kalman filter over averaged windows. The best primary flow is Vs plus a
-small margin: below Vs return water is mixed into the supply, which raises the condensing
-temperature; far above Vs the primary return warms up and the pump uses more power.
+Vp and the temperatures are measured. The heating-circuit flow Vs, the storage volume M (the
+water that has to be warmed before a change shows up on the other side) and the supply
+offset b are learned with a Kalman filter over averaged windows.
+
+dTr is the primary minus the secondary return temperature. It is zero while Vp < Vs, because
+the heat pump then only draws water from the heating circuit; that also reveals the offset
+between the two return sensors. Above Vs hot water flows back and dTr rises. The return
+balance does not use the primary supply sensor, so it separates Vs from b (sensor error or
+heat loss of the supply pipe). Without a phase of Vp > Vs the two are hard to
+tell apart and the result usually stays in the learning state.
+
+The best primary flow is Vs plus a small margin: below Vs return water is mixed into the
+supply, which raises the condensing temperature; far above Vs the primary return warms up
+and the pump uses more power.
 
 Vs does not depend on the heat output, so the last learned value stays valid while the
 estimator waits for the system to settle after a disturbance (defrost, hot water, start,
@@ -51,13 +61,23 @@ STORAGE_LIMITS_L = (0.0, 2000.0)
 INITIAL_STORAGE_L = 50.0
 INITIAL_FLOW_VAR = 25.0
 INITIAL_STORAGE_VAR = 1.0e4
-FLOW_DRIFT_VAR_PER_HOUR = 0.04
+INITIAL_OFFSET_VAR = 0.36  # K^2
+FLOW_DRIFT_VAR_PER_HOUR = 0.01
 STORAGE_DRIFT_VAR_PER_HOUR = 25.0
-MEASUREMENT_VAR = 1.0  # (l/min * K)^2 of one averaged window
+OFFSET_DRIFT_VAR_PER_HOUR = 5.0e-5
+OFFSET_LIMITS_K = (-2.0, 2.0)
+HEAT_VAR = 4.0  # (l/min * K)^2 of one averaged window, heat balance
+RETURN_VAR = 1.0  # the same for the return balance
+
+# Return balance: needs a clear rise of the primary return above the secondary return.
+RETURN_MIN_RISE_K = 0.4
+RETURN_OFFSET_FLOW_RATIO = 0.9  # below this share of Vs the two returns must be equal
+RETURN_OFFSET_WEIGHT = 0.05
+RETURN_OFFSET_LIMIT_K = 0.5
 
 # A valve change is assumed when consecutive windows miss the prediction the same way.
-VALVE_DEVIATION = 0.08
-VALVE_CONFIRM_WINDOWS = 2
+VALVE_DEVIATION = 0.10
+VALVE_CONFIRM_WINDOWS = 6
 READY_MIN_WINDOWS = 6
 READY_MAX_RELATIVE_STD = 0.05
 
@@ -86,9 +106,15 @@ class FlowBalanceEstimator:
         """Forget everything that was learned."""
         self.secondary_flow: float | None = None
         self.storage_volume: float = INITIAL_STORAGE_L
+        self.supply_offset: float = 0.0
+        self.return_offset: float = 0.0
         self.windows: int = 0
         self.wait_reason: str | None = REASON_START
-        self._var = [[INITIAL_FLOW_VAR, 0.0], [0.0, INITIAL_STORAGE_VAR]]
+        self._var = [
+            [INITIAL_FLOW_VAR, 0.0, 0.0],
+            [0.0, INITIAL_STORAGE_VAR, 0.0],
+            [0.0, 0.0, INITIAL_OFFSET_VAR],
+        ]
         self._speed_per_flow: float | None = None
         self._settle_until: datetime | None = None
         self._last_update: datetime | None = None
@@ -97,7 +123,7 @@ class FlowBalanceEstimator:
         self._reference_speed: float | None = None
         self._recent_spread: deque[tuple[datetime, float]] = deque()
         self._deviations: list[float] = []
-        self._window: list[tuple[datetime, float, float, float, float, float]] = []
+        self._window: list[tuple[datetime, float, float, float, float, float, float]] = []
 
     # --- Outputs -----------------------------------------------------------------
 
@@ -201,7 +227,15 @@ class FlowBalanceEstimator:
         # Storage temperature from the two separator outlets (top: supply, bottom: return).
         storage_temp = (secondary_flow_temp + primary_return_temp) / 2.0
         self._window.append(
-            (now, primary_flow, primary_flow * primary_spread, secondary_spread, storage_temp, pump_speed)
+            (
+                now,
+                primary_flow,
+                primary_flow * primary_spread,
+                secondary_spread,
+                storage_temp,
+                pump_speed,
+                primary_return_temp - secondary_return_temp,
+            )
         )
         if (now - self._window[0][0]) >= timedelta(minutes=WINDOW_MINUTES):
             window, self._window = self._window, []
@@ -234,42 +268,67 @@ class FlowBalanceEstimator:
         return abs(second - first) <= STEADY_MAX_CHANGE_K / 2.0
 
     def _process_window(
-        self, now: datetime, window: list[tuple[datetime, float, float, float, float, float]]
+        self, now: datetime, window: list[tuple[datetime, float, float, float, float, float, float]]
     ) -> None:
         # Trapezoidal time averages, so irregular sample spacing does not bias the result.
         duration = (window[-1][0] - window[0][0]).total_seconds()
-        means = [0.0] * 5
+        means = [0.0] * 6
         for before, after in zip(window, window[1:]):
             share = (after[0] - before[0]).total_seconds() / duration
-            for index in range(5):
+            for index in range(6):
                 means[index] += share * (before[index + 1] + after[index + 1]) / 2.0
-        flow, heat, secondary_spread, _, speed = means
+        flow, heat, secondary_spread, _, speed, return_rise = means
         slope = self._slope_per_minute([(sample[0], sample[4]) for sample in window])
 
         if self.secondary_flow is None:
             self.secondary_flow = self._limit(
-                (heat - self.storage_volume * slope) / secondary_spread, FLOW_LIMITS_L_MIN
+                (heat - flow * self.supply_offset - self.storage_volume * slope) / secondary_spread,
+                FLOW_LIMITS_L_MIN,
             )
         self._speed_per_flow = speed / flow
 
-        deviation = heat - self.secondary_flow * secondary_spread - self.storage_volume * slope
-        relative = deviation / heat
-        if self.ready and abs(relative) > VALVE_DEVIATION:
-            # Hold back single outliers; a repeated deviation means the flow really changed.
-            if self._deviations and self._deviations[-1] * relative < 0:
-                self._deviations = []
-            self._deviations.append(relative)
-            if len(self._deviations) >= VALVE_CONFIRM_WINDOWS:
-                self._deviations = []
-                self.windows = 0
-                self.secondary_flow = None
-                self._var[0] = [INITIAL_FLOW_VAR, 0.0]
-                self._var[1][0] = 0.0
-                self._last_update = None
-                self.disturb(now, REASON_VALVE)
+        deviation = heat - (
+            self.secondary_flow * secondary_spread
+            + self.storage_volume * slope
+            + self.supply_offset * flow
+        )
+        if self.ready and self._valve_changed(now, deviation / heat):
             return
-        self._deviations = []
-        self._update(now, deviation, secondary_spread, slope)
+        self._drift(now)
+        self._update(deviation, (secondary_spread, slope, flow), HEAT_VAR)
+
+        if flow < RETURN_OFFSET_FLOW_RATIO * self.secondary_flow:
+            self.return_offset = self._limit(
+                self.return_offset + RETURN_OFFSET_WEIGHT * (return_rise - self.return_offset),
+                (-RETURN_OFFSET_LIMIT_K, RETURN_OFFSET_LIMIT_K),
+            )
+        elif return_rise - self.return_offset > RETURN_MIN_RISE_K:
+            rise = return_rise - self.return_offset
+            through_flow = flow * (secondary_spread - rise)
+            self._update(
+                through_flow - self.secondary_flow * secondary_spread,
+                (secondary_spread, 0.0, 0.0),
+                RETURN_VAR,
+            )
+        self.windows += 1
+
+    def _valve_changed(self, now: datetime, relative: float) -> bool:
+        """Hold back outliers; a repeated deviation means the flow really changed."""
+        if abs(relative) <= VALVE_DEVIATION:
+            self._deviations = []
+            return False
+        if self._deviations and self._deviations[-1] * relative < 0:
+            self._deviations = []
+        self._deviations.append(relative)
+        if len(self._deviations) >= VALVE_CONFIRM_WINDOWS:
+            self._deviations = []
+            self.windows = 0
+            self.secondary_flow = None
+            self._var[0] = [INITIAL_FLOW_VAR, 0.0, 0.0]
+            self._var[1][0] = self._var[2][0] = 0.0
+            self._last_update = None
+            self.disturb(now, REASON_VALVE)
+        return True
 
     @staticmethod
     def _slope_per_minute(samples: list[tuple[datetime, float]]) -> float:
@@ -283,27 +342,30 @@ class FlowBalanceEstimator:
             (time - mean_time) * (value - mean_value) for time, (_, value) in zip(times, samples)
         ) / spread
 
-    def _update(self, now: datetime, deviation: float, x_flow: float, x_storage: float) -> None:
-        """One Kalman step for (Vs, M) with slow random drift of both values."""
-        var = self._var
+    def _drift(self, now: datetime) -> None:
+        """Slow random drift, so that the learned values can follow real changes."""
         if self._last_update is not None:
             hours = min(24.0, max(0.0, (now - self._last_update).total_seconds() / 3600.0))
-            var[0][0] = min(INITIAL_FLOW_VAR, var[0][0] + FLOW_DRIFT_VAR_PER_HOUR * hours)
-            var[1][1] = min(INITIAL_STORAGE_VAR, var[1][1] + STORAGE_DRIFT_VAR_PER_HOUR * hours)
+            for index, (rate, limit) in enumerate((
+                (FLOW_DRIFT_VAR_PER_HOUR, INITIAL_FLOW_VAR),
+                (STORAGE_DRIFT_VAR_PER_HOUR, INITIAL_STORAGE_VAR),
+                (OFFSET_DRIFT_VAR_PER_HOUR, INITIAL_OFFSET_VAR),
+            )):
+                self._var[index][index] = min(limit, self._var[index][index] + rate * hours)
         self._last_update = now
 
-        projected = (
-            var[0][0] * x_flow + var[0][1] * x_storage,
-            var[1][0] * x_flow + var[1][1] * x_storage,
-        )
-        total = MEASUREMENT_VAR + x_flow * projected[0] + x_storage * projected[1]
-        gain = (projected[0] / total, projected[1] / total)
+    def _update(self, deviation: float, x: tuple[float, float, float], noise: float) -> None:
+        """One Kalman step for (Vs, M, b); x holds their coefficients in the balance."""
+        var = self._var
+        projected = [sum(var[i][j] * x[j] for j in range(3)) for i in range(3)]
+        total = noise + sum(x[i] * projected[i] for i in range(3))
+        gain = [value / total for value in projected]
         self.secondary_flow = self._limit(
             (self.secondary_flow or 0.0) + gain[0] * deviation, FLOW_LIMITS_L_MIN
         )
         self.storage_volume = self._limit(self.storage_volume + gain[1] * deviation, STORAGE_LIMITS_L)
-        self._var = [[var[i][j] - gain[i] * projected[j] for j in (0, 1)] for i in (0, 1)]
-        self.windows += 1
+        self.supply_offset = self._limit(self.supply_offset + gain[2] * deviation, OFFSET_LIMITS_K)
+        self._var = [[var[i][j] - gain[i] * projected[j] for j in range(3)] for i in range(3)]
 
     @staticmethod
     def _limit(value: float, limits: tuple[float, float]) -> float:
@@ -315,6 +377,8 @@ class FlowBalanceEstimator:
         return {
             "secondary_flow": self.secondary_flow,
             "storage_volume": self.storage_volume,
+            "supply_offset": self.supply_offset,
+            "return_offset": self.return_offset,
             "windows": self.windows,
             "variance": [list(row) for row in self._var],
             "speed_per_flow": self._speed_per_flow,
@@ -326,6 +390,8 @@ class FlowBalanceEstimator:
         try:
             flow = data["secondary_flow"]
             storage = float(data["storage_volume"])
+            supply_offset = float(data["supply_offset"])  # missing before 2026.12.3: relearn
+            return_offset = float(data["return_offset"])
             windows = int(data["windows"])
             variance = [[float(value) for value in row] for row in data["variance"]]
             ratio = data.get("speed_per_flow")
@@ -333,7 +399,8 @@ class FlowBalanceEstimator:
             ratio = None if ratio is None else float(ratio)
         except (KeyError, TypeError, ValueError):
             return
-        if [len(row) for row in variance] != [2, 2]:
+        if [len(row) for row in variance] != [3, 3, 3]:
             return
         self.secondary_flow, self.storage_volume, self.windows = flow, storage, windows
+        self.supply_offset, self.return_offset = supply_offset, return_offset
         self._var, self._speed_per_flow = variance, ratio

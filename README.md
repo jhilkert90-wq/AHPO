@@ -18,7 +18,7 @@ validated on a real system). See `Adaptive hydraulic pump optimizer v2.md` for t
 project spec, and `ahpo_sim/` for the historical-data simulator used to design and test
 the optimization core before wiring it into Home Assistant.
 
-Repository version: `2026.12.2` (tracked in `/VERSION`, `/CHANGELOG.md`, and `/docs/MEMORY_BANK.md`)
+Repository version: `2026.12.3` (tracked in `/VERSION`, `/CHANGELOG.md`, and `/docs/MEMORY_BANK.md`)
 
 ## Hot-water (HW) strategy
 
@@ -36,19 +36,25 @@ primary flow that suits it. **It only displays the result and never writes the p
 existing Phase A/B control is unchanged and still writes when it is active; set *Phase override* to
 `passive` if AHPO must not move the pump at all.
 
-- Heat balance: `Vp * dTp = Vs * dTs + M * dTm/dt`. `Vp` and the temperatures are measured; the
-  heating-circuit flow `Vs` and the sluggish water volume `M` are learned (Kalman filter over
-  5-minute windows).
+- Heat balance: `Vp * (dTp - b) = Vs * dTs + M * dTm/dt`. `Vp` and the temperatures are measured;
+  the heating-circuit flow `Vs`, the sluggish water volume `M` and the offset `b` of the primary
+  supply sensor (sensor error or pipe heat loss) are learned (Kalman filter over 5-minute windows).
+- Return balance: while the pump moves more than the heating circuit, hot water flows back and the
+  primary return rises by `dTr` above the secondary return. Then `Vs = Vp * (1 - dTr / dTs)`, which
+  does not need the primary supply sensor. This separates `Vs` from `b`, so the pump has to run
+  faster than the heating circuit now and then (compressor starts usually do that). Without it the
+  status usually stays at "lernt".
 - Target: `Vs` plus a margin (default 7 %). The target pump speed assumes flow proportional to
   speed, so it is an estimate.
 - Learning pauses after a disturbance and the last target is held. Minimum waits: defrost 15 min
   (counted from the return of a positive primary spread, also without a blocking entity), hot
   water / compressor start 15 min, detected valve change 10 min, power change 5 min, pump change
   3 min. The wait grows with the learned water volume and until the primary spread is steady.
-- A valve change is detected by itself: two consecutive windows more than 8 % off. The flow is then
-  relearned, and no target is shown until it is ready (about 40 min in the simulation).
-- Requires the primary flow rate in l/min. Offsets between the four temperature sensors shift the
-  result: 0.3 K at 2 kW is about 13-16 %.
+- A valve change is detected by itself: six consecutive windows (30 min) more than 10 % off in the
+  same direction. The flow is then relearned, and no target is shown until it is ready. Smaller
+  changes are followed slowly.
+- Requires the primary flow rate in l/min. A constant offset of the primary supply sensor and
+  between the two return sensors is learned; an offset of the secondary supply sensor is not.
 
 ## Data export
 

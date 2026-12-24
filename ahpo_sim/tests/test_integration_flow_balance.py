@@ -46,18 +46,20 @@ class Plant:
 
 
 def _run(estimator, hours, start_h=0.0, plant=None, power=lambda h: 4000.0, secondary=lambda h: 13.2,
-         frequency=lambda h: 30.0, event=lambda h: None):
+         frequency=lambda h: 30.0, event=lambda h: None, primary=lambda h: 19.8, supply_offset=0.0):
     plant = plant or Plant()
     trace = []
     for i in range(int(hours * 3600 / STEP_S)):
         hour = start_h + i * STEP_S / 3600.0
         now = T0 + timedelta(hours=hour)
-        temps = plant.step(power(hour), 19.8, secondary(hour))
+        flow = primary(hour)
+        temps = plant.step(power(hour), flow, secondary(hour))
+        temps[0] += supply_offset
         reason = event(hour)
         if reason:
             estimator.disturb(now, reason)
         else:
-            estimator.observe(now, 19.8, *temps, frequency(hour), 60.0)
+            estimator.observe(now, flow, *temps, frequency(hour), 60.0 * flow / 19.8)
         trace.append((hour, estimator.status, estimator.secondary_flow, estimator.target_primary_flow,
                       temps[0] - temps[1]))
     return plant, trace
@@ -79,9 +81,10 @@ def test_power_steps_wait_and_learn_the_storage(storage) -> None:
     high = lambda h: int(h // 2) % 2 == 1
     _, trace = _run(e, 10, plant=Plant(storage), power=lambda h: 5000.0 if high(h) else 3000.0,
                     frequency=lambda h: 50.0 if high(h) else 30.0)
-    assert all(abs(t[2] / 13.2 - 1) < 0.02 for t in trace if t[0] > 1.5)
+    assert all(abs(t[2] / 13.2 - 1) < 0.06 for t in trace if t[0] > 1.5)
+    assert e.secondary_flow == pytest.approx(13.2, rel=0.03)
     assert all(t[1] == fb.REASON_POWER for t in trace if 2.01 < t[0] < 2.08)
-    assert e.storage_volume == pytest.approx(storage, rel=0.2)
+    assert e.storage_volume == pytest.approx(storage, rel=0.3)
 
 
 def test_defrost_waits_from_the_return_of_a_positive_spread() -> None:
@@ -99,7 +102,7 @@ def test_defrost_waits_from_the_return_of_a_positive_spread() -> None:
 def test_hot_water_waits_and_keeps_the_learned_flow() -> None:
     e = fb.FlowBalanceEstimator()
     dhw = lambda h: 2.0 < h < 2.8
-    _, trace = _run(e, 4, power=lambda h: 1.0 if dhw(h) else 4000.0,
+    _, trace = _run(e, 7, power=lambda h: 1.0 if dhw(h) else 4000.0,
                     event=lambda h: fb.REASON_DHW if dhw(h) else None)
     assert all(t[1] == fb.REASON_DHW for t in trace if 2.01 < t[0] < 3.04)
     assert e.secondary_flow == pytest.approx(13.2, rel=0.02)
@@ -108,9 +111,24 @@ def test_hot_water_waits_and_keeps_the_learned_flow() -> None:
 def test_valve_change_is_detected_and_relearned() -> None:
     e = fb.FlowBalanceEstimator()
     _, trace = _run(e, 5, secondary=lambda h: 13.2 if h < 3 else 16.0)
-    assert any(t[1] == fb.REASON_VALVE for t in trace if 3 < t[0] < 3.4)
+    assert any(t[1] == fb.REASON_VALVE for t in trace if 3 < t[0] < 4)
     assert e.status == fb.STATUS_READY
     assert e.secondary_flow == pytest.approx(16.0, rel=0.02)
+
+
+def test_supply_sensor_offset_does_not_bias_the_flow() -> None:
+    e = fb.FlowBalanceEstimator()
+    # The pump runs below and above the heating-circuit flow, the supply sensor reads 0.5 K high.
+    _run(e, 12, supply_offset=0.5, primary=lambda h: 19.8 if int(h) % 3 == 0 else 10.5)
+    assert e.status == fb.STATUS_READY
+    assert e.secondary_flow == pytest.approx(13.2, rel=0.03)
+    assert e.supply_offset == pytest.approx(0.5, abs=0.1)
+
+
+def test_flow_below_the_heating_circuit_alone_is_not_enough() -> None:
+    e = fb.FlowBalanceEstimator()
+    _run(e, 12, supply_offset=0.5, primary=lambda h: 10.5)
+    assert not e.ready and e.target_primary_flow is None
 
 
 def test_sensor_gap_and_invalid_values_wait() -> None:
@@ -129,6 +147,10 @@ def test_state_survives_restart_and_bad_data_is_ignored() -> None:
     restored.from_dict(json.loads(json.dumps(e.to_dict())))
     assert restored.status == fb.REASON_START  # settles first ...
     assert restored.target_primary_flow == pytest.approx(e.target_primary_flow)  # ... but knows the target
+    old = {**e.to_dict(), "variance": [[1.0, 0.0], [0.0, 1.0]]}  # 2026.12.2 without the offset
+    del old["supply_offset"]
+    restored.from_dict(old)
+    assert restored.secondary_flow is None  # learned with a possible bias, so learn again
     restored.from_dict({"secondary_flow": "x"})
     assert restored.secondary_flow is None
 
@@ -138,7 +160,7 @@ def _coordinator(hass):
             "compressor_frequency", "outdoor_temp", "charge_pump_speed_input", "secondary_flow_temp",
             "secondary_return_temp", "operating_mode", "blocking_entity")
     entities = {key: f"s.{key}" for key in keys} | {"charge_pump_speed_output": "number.pump"}
-    values = (36, 33, 19.8, 1000, 30, 0, 60, 35, 30.5, "heat", "off")
+    values = (35, 32, 19.8, 1000, 30, 0, 60, 35, 30.5, "heat", "off")
     for key, value in zip(keys, values):
         hass.states.d[f"s.{key}"] = _State(str(value))
     heat = CharacteristicMap()

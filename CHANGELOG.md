@@ -1,5 +1,14 @@
 # Change History
 
+## 2026.12.3 - 2026-12-24
+- Repository bookkeeping synchronized after tracked repository changes.
+
+### Updated
+- `README.md`
+- `ahpo_sim/tests/test_integration_flow_balance.py`
+- `custom_components/adaptive_hydraulic_optimizer/core/flow_balance.py`
+
+
 ## 2026.12.2 - 2026-12-24
 - Repository bookkeeping synchronized after tracked repository changes.
 
