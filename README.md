@@ -18,7 +18,7 @@ validated on a real system). See `Adaptive hydraulic pump optimizer v2.md` for t
 project spec, and `ahpo_sim/` for the historical-data simulator used to design and test
 the optimization core before wiring it into Home Assistant.
 
-Repository version: `2026.12.1` (tracked in `/VERSION`, `/CHANGELOG.md`, and `/docs/MEMORY_BANK.md`)
+Repository version: `2026.12.2` (tracked in `/VERSION`, `/CHANGELOG.md`, and `/docs/MEMORY_BANK.md`)
 
 ## Hot-water (HW) strategy
 
@@ -49,6 +49,28 @@ existing Phase A/B control is unchanged and still writes when it is active; set 
   relearned, and no target is shown until it is ready (about 40 min in the simulation).
 - Requires the primary flow rate in l/min. Offsets between the four temperature sensors shift the
   result: 0.3 K at 2 kW is about 13-16 %.
+
+## Data export
+
+The button *Daten exportieren* writes a ZIP and posts a notification with a download link (valid
+for 24 hours, or until Home Assistant restarts). It contains:
+
+- `history.csv`: every recorded state change of all mapped entities and of AHPO's own entities
+  within *Export-Zeitraum*, as `time, signal, value` (UTC).
+- `ahpo_state.json`: settings, entity mapping, characteristic maps and the learned flow balance.
+- `decisions.jsonl`: the decision log, if it is enabled.
+
+The history comes from the Home Assistant recorder, so it also covers the time before the export
+was added. It reaches back as far as the recorder keeps data (`purge_keep_days`, 10 days by
+default), and entities excluded from the recorder are missing. The latest ZIP stays in
+`ahpo_export/` in the configuration directory; the next export replaces it.
+
+## What survives a restart or update
+
+Characteristic maps and the learned flow balance are saved every 5 minutes and on shutdown.
+Options, *Phase override* and all number settings are kept as well. Measured values such as COP
+show the last value until a new one is available. After a restart the flow balance keeps its
+target but settles again before it continues to learn.
 
 ## Two parts of this repository
 
@@ -105,7 +127,8 @@ existing Phase A/B control is unchanged and still writes when it is active; set 
   water volume, target primary flow, target pump speed
 - **Select**: Phase override (automatic / passive / active)
 - **Number**: confidence threshold (Phase A -> B)
-- **Buttons**: reset characteristic map, reset confidence
+- **Buttons**: reset characteristic map, reset confidence, export data (*Daten exportieren*)
+- **Number**: export period in days (*Export-Zeitraum*, default 14)
 
 ## Services
 

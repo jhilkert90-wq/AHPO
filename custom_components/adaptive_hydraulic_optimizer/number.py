@@ -6,7 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import DEFAULT_EXPORT_DAYS, DOMAIN
 from .coordinator import AhpoCoordinator
 from .core.phase_manager import PhaseManager
 from .entity_base import ahpo_device_info
@@ -26,6 +26,7 @@ async def async_setup_entry(
         AhpoConfidenceThresholdNumber(phase_manager, entry),
         AhpoSpreadControllerKpNumber(learning_engine, entry),
         AhpoSpreadControllerDeadbandNumber(learning_engine, entry),
+        AhpoExportDaysNumber(data, entry),
     ])
 
 
@@ -153,5 +154,28 @@ class AhpoDhwControlIntervalNumber(_AhpoRestorableNumber):
 
     async def async_set_native_value(self, value: float) -> None:
         self._coordinator.dhw_control_interval_s = value
+        self._attr_native_value = value
+        self.async_write_ha_state()
+
+
+class AhpoExportDaysNumber(_AhpoRestorableNumber):
+    """How many days of history the data export contains."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Export-Zeitraum"
+    _attr_icon = "mdi:calendar-range"
+    _attr_native_min_value = 1.0
+    _attr_native_max_value = 365.0
+    _attr_native_step = 1.0
+    _attr_native_unit_of_measurement = "d"
+
+    def __init__(self, entry_data: dict, entry: ConfigEntry) -> None:
+        self._entry_data = entry_data
+        self._attr_unique_id = f"{entry.entry_id}_export_days"
+        self._attr_native_value = float(DEFAULT_EXPORT_DAYS)
+        self._attr_device_info = ahpo_device_info(entry)
+
+    async def async_set_native_value(self, value: float) -> None:
+        self._entry_data["export_days"] = int(value)
         self._attr_native_value = value
         self.async_write_ha_state()

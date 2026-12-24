@@ -1,4 +1,4 @@
-"""Button platform: reset actions for the characteristic map / confidence scores."""
+"""Button platform: reset actions for the learned data and the data export."""
 from __future__ import annotations
 
 from itertools import chain
@@ -23,6 +23,7 @@ async def async_setup_entry(
         [
             AhpoResetMapButton(cool_map, heat_map, entry),
             AhpoResetConfidenceButton(cool_map, heat_map, entry),
+            AhpoExportButton(entry),
         ]
     )
 
@@ -69,3 +70,23 @@ class AhpoResetConfidenceButton(ButtonEntity):
     async def async_press(self) -> None:
         for cell in chain(self._cool_map.all_cells(), self._heat_map.all_cells()):
             cell.confidence_score = 0.0
+
+
+class AhpoExportButton(ButtonEntity):
+    """Exports all recorded data as a ZIP; the download link arrives as a notification."""
+
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    _attr_name = "Daten exportieren"
+    _attr_icon = "mdi:database-export"
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        self._entry = entry
+        self._attr_unique_id = f"{entry.entry_id}_export_data"
+        self._attr_device_info = ahpo_device_info(entry)
+
+    async def async_press(self) -> None:
+        from .export import async_export  # needs the http and recorder components
+
+        days = self.hass.data[DOMAIN][self._entry.entry_id]["export_days"]
+        await async_export(self.hass, self._entry, int(days))

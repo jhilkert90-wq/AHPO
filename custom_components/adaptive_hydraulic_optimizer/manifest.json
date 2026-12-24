@@ -1,11 +1,13 @@
 {
   "domain": "adaptive_hydraulic_optimizer",
   "name": "Adaptive Hydraulic Pump Optimizer",
+  "after_dependencies": ["recorder"],
   "codeowners": ["@jhilkert90-wq"],
   "config_flow": true,
+  "dependencies": ["http"],
   "documentation": "https://github.com/jhilkert90-wq/AHPO",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/jhilkert90-wq/AHPO/issues",
   "requirements": [],
-  "version": "2026.12.1"
+  "version": "2026.12.2"
 }
