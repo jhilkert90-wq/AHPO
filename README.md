@@ -18,7 +18,7 @@ validated on a real system). See `Adaptive hydraulic pump optimizer v2.md` for t
 project spec, and `ahpo_sim/` for the historical-data simulator used to design and test
 the optimization core before wiring it into Home Assistant.
 
-Repository version: `2026.10.8` (tracked in `/VERSION`, `/CHANGELOG.md`, and `/docs/MEMORY_BANK.md`)
+Repository version: `2026.12.1` (tracked in `/VERSION`, `/CHANGELOG.md`, and `/docs/MEMORY_BANK.md`)
 
 ## Hot-water (HW) strategy
 
@@ -28,6 +28,27 @@ When the mapped operating-mode entity reports `hw` (configurable; `dhw`, `hotwat
 - Compressor below the minimum frequency (e.g. 0 Hz): the pump runs at the adjustable `dhw_standby_speed` (%).
 - Own control interval `dhw_control_interval_s` (1-60 s), independent of the heat/cool cadence and averaging/settling times. Standby speed and interval are also available as `number` entities.
 - Leaving HW mode resets the HW controller; heat/cool restarts with its normal settling/averaging.
+
+## Flow balance (observe-only, heating)
+
+AHPO also learns, in the background, how much water the heating circuit moves and derives the
+primary flow that suits it. **It only displays the result and never writes the pump speed.** The
+existing Phase A/B control is unchanged and still writes when it is active; set *Phase override* to
+`passive` if AHPO must not move the pump at all.
+
+- Heat balance: `Vp * dTp = Vs * dTs + M * dTm/dt`. `Vp` and the temperatures are measured; the
+  heating-circuit flow `Vs` and the sluggish water volume `M` are learned (Kalman filter over
+  5-minute windows).
+- Target: `Vs` plus a margin (default 7 %). The target pump speed assumes flow proportional to
+  speed, so it is an estimate.
+- Learning pauses after a disturbance and the last target is held. Minimum waits: defrost 15 min
+  (counted from the return of a positive primary spread, also without a blocking entity), hot
+  water / compressor start 15 min, detected valve change 10 min, power change 5 min, pump change
+  3 min. The wait grows with the learned water volume and until the primary spread is steady.
+- A valve change is detected by itself: two consecutive windows more than 8 % off. The flow is then
+  relearned, and no target is shown until it is ready (about 40 min in the simulation).
+- Requires the primary flow rate in l/min. Offsets between the four temperature sensors shift the
+  result: 0.3 K at 2 kW is about 13-16 %.
 
 ## Two parts of this repository
 
@@ -80,6 +101,8 @@ When the mapped operating-mode entity reports `hw` (configurable; `dhw`, `hotwat
 - **Sensors**: spread error (`e = ΔT_primary − ΔT_secondary`, the optimization target),
   current COP (log), averaged COP (log), optimal charge pump speed, confidence score,
   operating phase, active-cell fraction
+- **Sensors, flow balance (display only)**: status, learned heating-circuit flow, learned sluggish
+  water volume, target primary flow, target pump speed
 - **Select**: Phase override (automatic / passive / active)
 - **Number**: confidence threshold (Phase A -> B)
 - **Buttons**: reset characteristic map, reset confidence

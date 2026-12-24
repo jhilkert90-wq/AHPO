@@ -31,6 +31,12 @@ from .const import (
     OPT_DHW_MODE_STATE,
     OPT_DHW_OFFSET_K,
     OPT_DHW_STANDBY_SPEED_PERCENT,
+    OPT_FLOW_MARGIN_PERCENT,
+    OPT_FLOW_SETTLE_DEFROST_MINUTES,
+    OPT_FLOW_SETTLE_DHW_MINUTES,
+    OPT_FLOW_SETTLE_POWER_MINUTES,
+    OPT_FLOW_SETTLE_VALVE_MINUTES,
+    OPT_FLOW_POWER_CHANGE_HZ,
     OPT_MIN_CHARGE_PUMP_SPEED_PERCENT,
     OPT_MIN_COMPRESSOR_FREQUENCY_HZ,
     OPT_MIN_SPEED_STEP_PERCENT,
@@ -40,6 +46,7 @@ from .const import (
     STORAGE_KEY,
 )
 from .coordinator import AhpoCoordinator
+from .core.flow_balance import FlowBalanceEstimator, FlowBalanceSettings
 from .core.hw_strategy import DhwController
 from .core.characteristic_map import CharacteristicMap
 from .core.phase_manager import PhaseManager
@@ -71,7 +78,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     cool_map = CharacteristicMap()
     heat_map = CharacteristicMap()
     store = CharacteristicMapStore(hass, entry.entry_id)
-    await store.async_load(cool_map, heat_map)
+    flow_balance = FlowBalanceEstimator(
+        FlowBalanceSettings(
+            margin_percent=float(opts[OPT_FLOW_MARGIN_PERCENT]),
+            settle_defrost_minutes=float(opts[OPT_FLOW_SETTLE_DEFROST_MINUTES]),
+            settle_dhw_minutes=float(opts[OPT_FLOW_SETTLE_DHW_MINUTES]),
+            settle_power_minutes=float(opts[OPT_FLOW_SETTLE_POWER_MINUTES]),
+            settle_valve_minutes=float(opts[OPT_FLOW_SETTLE_VALVE_MINUTES]),
+            power_change_hz=float(opts[OPT_FLOW_POWER_CHANGE_HZ]),
+            min_speed_percent=float(opts[OPT_MIN_CHARGE_PUMP_SPEED_PERCENT]),
+        )
+    )
+    await store.async_load(cool_map, heat_map, flow_balance)
 
     storage_path = f".storage/{STORAGE_KEY}_{entry.entry_id}"
     _LOGGER.info("AHPO characteristic map stored at: %s", storage_path)
@@ -129,11 +147,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             max_step_percent=float(opts[OPT_DHW_MAX_STEP_PERCENT]),
             min_speed=float(opts[OPT_MIN_CHARGE_PUMP_SPEED_PERCENT]),
         ),
+        flow_balance=flow_balance,
     )
     coordinator.async_start()
 
     async def _async_save(_now) -> None:
-        await store.async_save(cool_map, heat_map)
+        await store.async_save(cool_map, heat_map, flow_balance)
 
     unsubscribe_save = async_track_time_interval(hass, _async_save, SAVE_INTERVAL)
 
@@ -182,7 +201,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = hass.data[DOMAIN].pop(entry.entry_id)
     data["coordinator"].async_stop()
     data["unsubscribe_save"]()
-    await data["store"].async_save(data["cool_map"], data["heat_map"])
+    await data["store"].async_save(data["cool_map"], data["heat_map"], data["coordinator"].flow_balance)
 
     if not hass.data[DOMAIN]:
         async_unregister_services(hass)

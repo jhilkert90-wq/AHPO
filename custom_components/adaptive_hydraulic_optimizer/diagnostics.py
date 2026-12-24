@@ -48,6 +48,12 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
                 "cells": [cell.to_dict() for cell in heat_cells],
             },
         },
+        "flow_balance": {
+            **coordinator.flow_balance.to_dict(),
+            "status": coordinator.flow_balance.status,
+            "target_primary_flow": coordinator.flow_balance.target_primary_flow,
+            "target_pump_speed": coordinator.flow_balance.target_pump_speed,
+        },
         "last_phase": coordinator.last_result.phase.value if coordinator.last_result else None,
         "pump_write_error": coordinator.pump_write_error,
     }

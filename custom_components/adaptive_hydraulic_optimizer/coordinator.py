@@ -31,6 +31,13 @@ from .const import (
     REQUIRED_ENTITY_KEYS,
 )
 from .core.cop import calculate_cop_for_row, calculate_delta_t, calculate_secondary_delta_t, calculate_spread_error_for_row, resolve_mode
+from .core.flow_balance import (
+    REASON_DEFROST,
+    REASON_DHW,
+    REASON_SENSOR,
+    REASON_START,
+    FlowBalanceEstimator,
+)
 from .core.hw_strategy import DHW_MODE, DhwController, clamp_standby_speed, is_dhw_state
 from .core.phase_manager import Phase, PhaseManager
 from .core.timing import Observation, SteadyPeriodDetector
@@ -74,6 +81,7 @@ class AhpoCoordinator:
         dhw_standby_speed: float = 30.0,
         dhw_control_interval_s: float = 5.0,
         dhw_controller: DhwController | None = None,
+        flow_balance: FlowBalanceEstimator | None = None,
     ) -> None:
         self._hass = hass
         self._entity_map = entity_map
@@ -93,6 +101,8 @@ class AhpoCoordinator:
         self.dhw_standby_speed = dhw_standby_speed
         self.dhw_control_interval_s = dhw_control_interval_s
         self._dhw_controller = dhw_controller or DhwController(min_speed=min_charge_pump_speed)
+        # Observe-only: learns the heating-circuit flow, never writes a pump speed.
+        self.flow_balance = flow_balance or FlowBalanceEstimator()
         self._last_dhw_eval: datetime | None = None
         self._last_standard_tick: datetime | None = None
         self._dhw_standby_written: float | None = None
@@ -159,6 +169,7 @@ class AhpoCoordinator:
 
     def _tick(self, now: datetime) -> None:
         if self._read_blocking():
+            self.flow_balance.disturb(now, REASON_DEFROST)
             # Defrost: the heat pump drives the primary pump itself. Ignore everything.
             if not self.blocked:
                 self.blocked = True
@@ -179,6 +190,7 @@ class AhpoCoordinator:
         operating_mode = self._read_operating_mode()
         if operating_mode == DHW_MODE:
             self.current_operating_mode = operating_mode
+            self.flow_balance.disturb(now, REASON_DHW)
             self._tick_dhw(now)
             return
         if self.dhw_active:
@@ -194,12 +206,14 @@ class AhpoCoordinator:
         self.current_operating_mode = operating_mode
 
         if row is None:
+            self.flow_balance.disturb(now, REASON_SENSOR)
             self._detector.reset()  # sensor unavailable -> discard the in-progress period
             self._notify_listeners()
             return
 
         # Pause optimization ticks until an explicit "heat"/"cool" mode is provided.
         if operating_mode is None:
+            self.flow_balance.disturb(now, REASON_START)
             self._detector.reset()
             self._notify_listeners()
             return
@@ -209,8 +223,12 @@ class AhpoCoordinator:
         # COP measurement would be meaningless.
         compressor_freq = row[CONF_COMPRESSOR_FREQUENCY]
         if compressor_freq < self._min_compressor_frequency:
+            self.flow_balance.disturb(now, REASON_START)
             self._detector.reset()
+            self._notify_listeners()
             return
+
+        self._observe_flow_balance(now, row, operating_mode)
 
         cop = calculate_cop_for_row(row, default_mode=operating_mode)
         if math.isnan(cop):
@@ -299,6 +317,28 @@ class AhpoCoordinator:
                 self._hass.async_create_task(self._async_write_pump_speed(proposed, operating_mode))
 
         self._notify_listeners()
+
+    def _observe_flow_balance(
+        self, now: datetime, row: dict[str, float], operating_mode: str
+    ) -> None:
+        """Feed the observe-only flow balance (heating only)."""
+        if operating_mode != "heat":
+            self.flow_balance.disturb(now, REASON_START)
+            return
+        status = self.flow_balance.status
+        windows = self.flow_balance.windows
+        self.flow_balance.observe(
+            now,
+            primary_flow=row["primary_flow_rate"],
+            primary_flow_temp=row["primary_flow_temp"],
+            primary_return_temp=row["primary_return_temp"],
+            secondary_flow_temp=row["secondary_flow_temp"],
+            secondary_return_temp=row["secondary_return_temp"],
+            compressor_frequency=row["compressor_frequency"],
+            pump_speed=row[CONF_CHARGE_PUMP_SPEED_INPUT],
+        )
+        if (self.flow_balance.status, self.flow_balance.windows) != (status, windows):
+            self._notify_listeners()
 
     def _read_float(self, key: str) -> float | None:
         entity_id = self._entity_map.get(key)

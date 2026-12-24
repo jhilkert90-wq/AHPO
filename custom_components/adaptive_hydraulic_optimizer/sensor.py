@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN
 from .coordinator import AhpoCoordinator
 from .core.characteristic_map import CharacteristicMap
+from .core import flow_balance as fb
 from .core.phase_manager import Phase, PhaseManager
 from .entity_base import ahpo_device_info
 
@@ -92,6 +93,24 @@ def _controller_deadband_ticks_minutes(coordinator: AhpoCoordinator) -> float | 
     return round(result.controller_consecutive_deadband_ticks * averaging_minutes, 1)
 
 
+_FLOW_STATUS_TEXT = {
+    fb.STATUS_LEARNING: "lernt",
+    fb.STATUS_READY: "bereit",
+    fb.REASON_START: "wartet: Start",
+    fb.REASON_DHW: "wartet: Warmwasser",
+    fb.REASON_DEFROST: "wartet: Abtauung",
+    fb.REASON_POWER: "wartet: Leistungsänderung",
+    fb.REASON_PUMP: "wartet: Pumpenänderung",
+    fb.REASON_VALVE: "wartet: Ventiländerung",
+    fb.REASON_LOW_SPREAD: "wartet: Spreizung zu klein",
+    fb.REASON_SENSOR: "wartet: Fühler nicht verfügbar",
+}
+
+
+def _rounded(value: float | None) -> float | None:
+    return None if value is None else round(value, 1)
+
+
 SENSOR_DESCRIPTIONS: tuple[AhpoSensorDescription, ...] = (
     AhpoSensorDescription(
         key="current_spread_error",
@@ -154,6 +173,41 @@ SENSOR_DESCRIPTIONS: tuple[AhpoSensorDescription, ...] = (
         icon="mdi:timer-pause",
         native_unit_of_measurement="min",
         value_fn=_controller_deadband_ticks_minutes,
+    ),
+    # Flow balance: display only, no pump write.
+    AhpoSensorDescription(
+        key="flow_balance_status",
+        name="Durchfluss-Beobachtung Status",
+        icon="mdi:timer-sand",
+        value_fn=lambda c: _FLOW_STATUS_TEXT[c.flow_balance.status],
+    ),
+    AhpoSensorDescription(
+        key="learned_secondary_flow",
+        name="Gelernter Durchfluss Heizkreis",
+        icon="mdi:waves-arrow-right",
+        native_unit_of_measurement="L/min",
+        value_fn=lambda c: _rounded(c.flow_balance.secondary_flow),
+    ),
+    AhpoSensorDescription(
+        key="learned_storage_volume",
+        name="Gelerntes träges Wasservolumen",
+        icon="mdi:storage-tank",
+        native_unit_of_measurement="L",
+        value_fn=lambda c: _rounded(c.flow_balance.storage_volume) if c.flow_balance.windows else None,
+    ),
+    AhpoSensorDescription(
+        key="target_primary_flow",
+        name="Ziel-Durchfluss Primärkreis (Beobachtung)",
+        icon="mdi:target",
+        native_unit_of_measurement="L/min",
+        value_fn=lambda c: _rounded(c.flow_balance.target_primary_flow),
+    ),
+    AhpoSensorDescription(
+        key="target_pump_speed_observed",
+        name="Ziel-Drehzahl Ladepumpe (Beobachtung)",
+        icon="mdi:pump",
+        native_unit_of_measurement="%",
+        value_fn=lambda c: _rounded(c.flow_balance.target_pump_speed),
     ),
 )
 
