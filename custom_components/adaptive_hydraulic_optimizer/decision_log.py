@@ -27,6 +27,11 @@ DECISION_LOG_STORAGE_KEY = "adaptive_hydraulic_optimizer_decisions"
 _DEFAULT_MAX_LINES = 10_000
 
 
+def decision_log_path(hass: HomeAssistant, entry_id: str) -> Path:
+    """Location of the decision log of one config entry."""
+    return Path(hass.config.path(".storage")) / f"{DECISION_LOG_STORAGE_KEY}_{entry_id}.jsonl"
+
+
 class DecisionLogger:
     """Append-only JSONL writer for pump-speed-change decisions.
 
@@ -36,8 +41,7 @@ class DecisionLogger:
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         self._hass = hass
-        storage_dir = Path(hass.config.path(".storage"))
-        self._path = storage_dir / f"{DECISION_LOG_STORAGE_KEY}_{entry_id}.jsonl"
+        self._path = decision_log_path(hass, entry_id)
 
     # ------------------------------------------------------------------
     # Public API

@@ -5,6 +5,7 @@ import logging
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.event import async_track_time_interval
@@ -12,6 +13,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import (
     CONF_CHARGE_PUMP_SPEED,
     CONF_CHARGE_PUMP_SPEED_INPUT,
+    DEFAULT_EXPORT_DAYS,
     DEFAULT_OPTIONS,
     DOMAIN,
     OPT_AVERAGING_TIME_MINUTES,
@@ -51,6 +53,7 @@ from .core.hw_strategy import DhwController
 from .core.characteristic_map import CharacteristicMap
 from .core.phase_manager import PhaseManager
 from .decision_log import DecisionLogger
+from .export import async_register_view
 from .learning import LearningEngine
 from .services import async_register_services, async_unregister_services
 from .storage import CharacteristicMapStore
@@ -151,10 +154,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator.async_start()
 
-    async def _async_save(_now) -> None:
+    async def _async_save(_event_or_time) -> None:
         await store.async_save(cool_map, heat_map, flow_balance)
 
     unsubscribe_save = async_track_time_interval(hass, _async_save, SAVE_INTERVAL)
+    # A restart does not unload entries, so save the newest values on shutdown as well.
+    entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _async_save))
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "cool_map": cool_map,
@@ -164,10 +169,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "coordinator": coordinator,
         "store": store,
         "unsubscribe_save": unsubscribe_save,
+        "export_days": DEFAULT_EXPORT_DAYS,
     }
 
     # Register services idempotently — safe to call on every setup.
     async_register_services(hass)
+    async_register_view(hass)
 
     # Reload the entry automatically when the user saves new options.
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))

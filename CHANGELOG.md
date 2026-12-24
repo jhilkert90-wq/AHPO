@@ -1,5 +1,24 @@
 # Change History
 
+## 2026.12.2 - 2026-12-24
+- Repository bookkeeping synchronized after tracked repository changes.
+
+### Added
+- `ahpo_sim/tests/test_integration_export.py`
+- `custom_components/adaptive_hydraulic_optimizer/core/export_archive.py`
+- `custom_components/adaptive_hydraulic_optimizer/export.py`
+
+### Updated
+- `README.md`
+- `custom_components/adaptive_hydraulic_optimizer/__init__.py`
+- `custom_components/adaptive_hydraulic_optimizer/button.py`
+- `custom_components/adaptive_hydraulic_optimizer/const.py`
+- `custom_components/adaptive_hydraulic_optimizer/decision_log.py`
+- `custom_components/adaptive_hydraulic_optimizer/manifest.json`
+- `custom_components/adaptive_hydraulic_optimizer/number.py`
+- `custom_components/adaptive_hydraulic_optimizer/sensor.py`
+
+
 ## 2026.12.1 - 2026-12-24
 - Repository bookkeeping synchronized after tracked repository changes.
 

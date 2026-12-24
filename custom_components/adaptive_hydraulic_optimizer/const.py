@@ -45,6 +45,15 @@ OPTIONAL_ENTITY_KEYS = (
     CONF_BLOCKING_ENTITY,
 )
 
+OUTPUT_ENTITY_KEYS = (
+    CONF_CHARGE_PUMP_SPEED_OUTPUT,
+    CONF_CHARGE_PUMP_SPEED_OUTPUT_HEAT,
+    CONF_CHARGE_PUMP_SPEED_OUTPUT_COOL,
+    CONF_CHARGE_PUMP_SPEED_OUTPUT_DHW,
+)
+
+DEFAULT_EXPORT_DAYS = 14
+
 # --- Options (tunable at runtime via the Options Flow, added in Milestone 2) ---
 OPT_CONFIDENCE_THRESHOLD = "confidence_threshold"
 OPT_CONFIDENCE_MIN_SAMPLES = "confidence_min_samples"

@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
+from homeassistant.components.sensor import RestoreSensor, SensorEntity, SensorEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -20,6 +20,7 @@ from .entity_base import ahpo_device_info
 @dataclass(frozen=True, kw_only=True)
 class AhpoSensorDescription(SensorEntityDescription):
     value_fn: Callable[[AhpoCoordinator], float | str | None]
+    restore: bool = False  # keep the last value after a restart until a new one is measured
 
 
 def _current_cop(coordinator: AhpoCoordinator) -> float | None:
@@ -118,18 +119,20 @@ SENSOR_DESCRIPTIONS: tuple[AhpoSensorDescription, ...] = (
         icon="mdi:delta",
         native_unit_of_measurement="K",
         value_fn=_current_spread_error,
+        restore=True,
     ),
-    AhpoSensorDescription(key="current_cop", name="Current COP (log)", icon="mdi:heat-pump", value_fn=_current_cop),
-    AhpoSensorDescription(key="averaged_cop", name="Averaged COP (log)", icon="mdi:heat-pump", value_fn=_averaged_cop),
+    AhpoSensorDescription(key="current_cop", name="Current COP (log)", icon="mdi:heat-pump", value_fn=_current_cop, restore=True),
+    AhpoSensorDescription(key="averaged_cop", name="Averaged COP (log)", icon="mdi:heat-pump", value_fn=_averaged_cop, restore=True),
     AhpoSensorDescription(
         key="optimal_charge_pump_speed",
         name="Optimal charge pump speed",
         icon="mdi:pump",
         native_unit_of_measurement="%",
         value_fn=_optimal_charge_pump_speed,
+        restore=True,
     ),
     AhpoSensorDescription(
-        key="confidence_score", name="Confidence score", icon="mdi:gauge", value_fn=_confidence_score
+        key="confidence_score", name="Confidence score", icon="mdi:gauge", value_fn=_confidence_score, restore=True
     ),
     AhpoSensorDescription(
         key="operating_phase", name="Operating phase", icon="mdi:state-machine", value_fn=_operating_phase
@@ -230,7 +233,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class AhpoSensor(SensorEntity):
+class AhpoSensor(RestoreSensor):
     """Generic push-updated sensor driven by an AhpoSensorDescription.value_fn."""
 
     _attr_should_poll = False
@@ -242,14 +245,21 @@ class AhpoSensor(SensorEntity):
     ) -> None:
         self.entity_description = description
         self._coordinator = coordinator
+        self._restored_value: float | str | None = None
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
         self._attr_device_info = ahpo_device_info(entry)
 
     @property
     def native_value(self) -> float | str | None:
-        return self.entity_description.value_fn(self._coordinator)
+        value = self.entity_description.value_fn(self._coordinator)
+        return self._restored_value if value is None else value
 
     async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self.entity_description.restore:
+            last_data = await self.async_get_last_sensor_data()
+            if last_data is not None:
+                self._restored_value = last_data.native_value
         self._coordinator.add_listener(self.async_write_ha_state)
 
     async def async_will_remove_from_hass(self) -> None:
