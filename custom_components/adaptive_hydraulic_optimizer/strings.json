@@ -48,6 +48,12 @@
           "dhw_kd": "HW controller Kd (%/K per interval, damping)",
           "dhw_deadband_k": "HW controller deadband (K)",
           "dhw_max_step_percent": "HW max pump speed step per cycle (%)",
+          "flow_margin_percent": "Flow balance: target primary flow above the heating-circuit flow (%)",
+          "flow_settle_defrost_minutes": "Flow balance: minimum wait after a defrost, counted from the return of a positive spread (minutes)",
+          "flow_settle_dhw_minutes": "Flow balance: minimum wait after hot water or a compressor start (minutes)",
+          "flow_settle_power_minutes": "Flow balance: minimum wait after a power change (minutes)",
+          "flow_settle_valve_minutes": "Flow balance: minimum wait after a detected valve change (minutes)",
+          "flow_power_change_hz": "Flow balance: compressor frequency change that counts as a power change (Hz)",
           "decision_log_enabled": "Enable decision logging"
         }
       }
@@ -102,6 +108,12 @@
           "dhw_kd": "HW controller Kd (%/K per interval, damping)",
           "dhw_deadband_k": "HW controller deadband (K)",
           "dhw_max_step_percent": "HW max pump speed step per cycle (%)",
+          "flow_margin_percent": "Flow balance: target primary flow above the heating-circuit flow (%)",
+          "flow_settle_defrost_minutes": "Flow balance: minimum wait after a defrost, counted from the return of a positive spread (minutes)",
+          "flow_settle_dhw_minutes": "Flow balance: minimum wait after hot water or a compressor start (minutes)",
+          "flow_settle_power_minutes": "Flow balance: minimum wait after a power change (minutes)",
+          "flow_settle_valve_minutes": "Flow balance: minimum wait after a detected valve change (minutes)",
+          "flow_power_change_hz": "Flow balance: compressor frequency change that counts as a power change (Hz)",
           "decision_log_enabled": "Enable decision logging"
         }
       }

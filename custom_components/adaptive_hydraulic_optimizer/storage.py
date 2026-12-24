@@ -8,10 +8,12 @@ from homeassistant.helpers.storage import Store
 
 from .const import STORAGE_KEY, STORAGE_VERSION
 from .core.characteristic_map import CharacteristicMap
+from .core.flow_balance import FlowBalanceEstimator
 
 # Top-level keys used inside the single storage file for the two operating modes.
 _KEY_COOL = "cool"
 _KEY_HEAT = "heat"
+_KEY_FLOW_BALANCE = "flow_balance"
 
 
 class CharacteristicMapStore:
@@ -30,6 +32,7 @@ class CharacteristicMapStore:
         self,
         cool_map: CharacteristicMap,
         heat_map: CharacteristicMap,
+        flow_balance: FlowBalanceEstimator | None = None,
     ) -> None:
         """Populate both maps from persisted storage (no-op if nothing saved yet).
 
@@ -51,16 +54,21 @@ class CharacteristicMapStore:
         heat_records = data.get(_KEY_HEAT)
         if heat_records:
             heat_map.from_dict(heat_records)
+        flow_records = data.get(_KEY_FLOW_BALANCE)
+        if flow_balance is not None and flow_records:
+            flow_balance.from_dict(flow_records)
 
     async def async_save(
         self,
         cool_map: CharacteristicMap,
         heat_map: CharacteristicMap,
+        flow_balance: FlowBalanceEstimator | None = None,
     ) -> None:
-        """Persist both characteristic maps into one storage file."""
-        await self._store.async_save(
-            {
-                _KEY_COOL: cool_map.to_dict(),
-                _KEY_HEAT: heat_map.to_dict(),
-            }
-        )
+        """Persist both characteristic maps and the flow balance into one storage file."""
+        data: dict[str, Any] = {
+            _KEY_COOL: cool_map.to_dict(),
+            _KEY_HEAT: heat_map.to_dict(),
+        }
+        if flow_balance is not None:
+            data[_KEY_FLOW_BALANCE] = flow_balance.to_dict()
+        await self._store.async_save(data)

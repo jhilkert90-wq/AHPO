@@ -67,6 +67,12 @@ OPT_DHW_KP = "dhw_kp"
 OPT_DHW_DEADBAND_K = "dhw_deadband_k"
 OPT_DHW_KD = "dhw_kd"
 OPT_DHW_MAX_STEP_PERCENT = "dhw_max_step_percent"
+OPT_FLOW_MARGIN_PERCENT = "flow_margin_percent"
+OPT_FLOW_SETTLE_DEFROST_MINUTES = "flow_settle_defrost_minutes"
+OPT_FLOW_SETTLE_DHW_MINUTES = "flow_settle_dhw_minutes"
+OPT_FLOW_SETTLE_POWER_MINUTES = "flow_settle_power_minutes"
+OPT_FLOW_SETTLE_VALVE_MINUTES = "flow_settle_valve_minutes"
+OPT_FLOW_POWER_CHANGE_HZ = "flow_power_change_hz"
 
 DEFAULT_OPTIONS: dict[str, float | bool | str] = {
     OPT_CONFIDENCE_THRESHOLD: 0.7,
@@ -90,6 +96,12 @@ DEFAULT_OPTIONS: dict[str, float | bool | str] = {
     OPT_DHW_KD: 4.0,
     OPT_DHW_DEADBAND_K: 0.5,
     OPT_DHW_MAX_STEP_PERCENT: 2.0,
+    OPT_FLOW_MARGIN_PERCENT: 7.0,
+    OPT_FLOW_SETTLE_DEFROST_MINUTES: 15.0,
+    OPT_FLOW_SETTLE_DHW_MINUTES: 15.0,
+    OPT_FLOW_SETTLE_POWER_MINUTES: 5.0,
+    OPT_FLOW_SETTLE_VALVE_MINUTES: 10.0,
+    OPT_FLOW_POWER_CHANGE_HZ: 3.0,
 }
 
 STORAGE_VERSION = 1
